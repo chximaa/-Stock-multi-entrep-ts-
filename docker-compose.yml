@@ -1,0 +1,58 @@
+name: nexus-wms
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nexus
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-local-nexus-only}
+    volumes:
+      - sql:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U postgres -d nexus"]
+      interval: 4s
+      timeout: 4s
+      retries: 20
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    volumes:
+      - documents:/data/db
+    healthcheck:
+      test: ["CMD","mongosh","--quiet","--eval","db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 25
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${DB_PASSWORD:-local-nexus-only}
+      JWT_SECRET: ${JWT_SECRET:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-NexusDemo!42}
+      SEED_WAREHOUSES: ${SEED_WAREHOUSES:-4}
+      SEED_NUMBER: ${SEED_NUMBER:-42}
+      SEED_SIZE: ${SEED_SIZE:-240}
+    depends_on:
+      postgres: {condition: service_healthy}
+      mongo: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request;urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+      start_period: 120s
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}
+    ports: ["127.0.0.1:${WEB_PORT:-8090}:80"]
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+volumes:
+  sql:
+  documents:
